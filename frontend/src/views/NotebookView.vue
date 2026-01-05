@@ -347,43 +347,27 @@ function formatMessage(content: string) {
           ref="messagesContainer"
           class="flex-1 overflow-y-auto p-6 space-y-4"
         >
-          <!-- Welcome message / Notebook Overview -->
-          <div v-if="chatStore.messages.length === 0" class="animate-fade-in">
-            <!-- Notebook Overview Component -->
-            <NotebookOverview 
-              v-if="notebookStore.documents.length > 0"
-              ref="overviewRef"
-              :notebook-id="notebookId"
-              class="mb-6"
-              @ask-question="handleSuggestedQuestion"
-            />
-            
-            <!-- Intro when no documents -->
-            <div v-else class="text-center py-16">
-              <div class="w-20 h-20 bg-gradient-to-br from-primary-400 to-accent-400 rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-xl shadow-primary-500/25 animate-float">
-                <Sparkles class="w-10 h-10 text-white" />
-              </div>
-              <h2 class="text-2xl font-bold text-surface-800 mb-3">
-                Xin chào! Tôi có thể giúp gì?
-              </h2>
-              <p class="text-surface-500 max-w-md mx-auto mb-8">
-                Hỏi tôi bất cứ điều gì về tài liệu của bạn. 
-                Tôi sẽ tìm kiếm và trả lời dựa trên nội dung.
-              </p>
+          <!-- Notebook Overview - Always show when documents exist -->
+          <NotebookOverview
+            v-if="notebookStore.documents.length > 0"
+            ref="overviewRef"
+            :notebook-id="notebookId"
+            class="mb-6 animate-fade-in"
+            @ask-question="handleSuggestedQuestion"
+          />
+
+          <!-- Welcome message when no documents -->
+          <div v-if="notebookStore.documents.length === 0 && chatStore.messages.length === 0" class="text-center py-16 animate-fade-in">
+            <div class="w-20 h-20 bg-gradient-to-br from-primary-400 to-accent-400 rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-xl shadow-primary-500/25 animate-float">
+              <Sparkles class="w-10 h-10 text-white" />
             </div>
-            
-            <!-- Quick actions (show both cases) -->
-            <div v-if="notebookStore.documents.length > 0" class="flex flex-wrap gap-2 justify-center max-w-lg mx-auto mt-6">
-              <button @click="chatStore.sendMessage('Tóm tắt nội dung chính')" class="px-4 py-2 bg-white rounded-full text-sm text-surface-600 hover:bg-primary-50 hover:text-primary-600 transition-all shadow-sm border border-surface-200">
-                📝 Tóm tắt nội dung
-              </button>
-              <button @click="chatStore.sendMessage('Nội dung quan trọng nhất là gì?')" class="px-4 py-2 bg-white rounded-full text-sm text-surface-600 hover:bg-primary-50 hover:text-primary-600 transition-all shadow-sm border border-surface-200">
-                ⭐ Điểm quan trọng
-              </button>
-              <button @click="chatStore.sendMessage('/faq 5')" class="px-4 py-2 bg-white rounded-full text-sm text-surface-600 hover:bg-primary-50 hover:text-primary-600 transition-all shadow-sm border border-surface-200">
-                ❓ Sinh FAQ
-              </button>
-            </div>
+            <h2 class="text-2xl font-bold text-surface-800 mb-3">
+              Xin chào! Tôi có thể giúp gì?
+            </h2>
+            <p class="text-surface-500 max-w-md mx-auto mb-8">
+              Hỏi tôi bất cứ điều gì về tài liệu của bạn.
+              Tôi sẽ tìm kiếm và trả lời dựa trên nội dung.
+            </p>
           </div>
           
           <!-- Messages -->

@@ -22,7 +22,8 @@ def create_rag_workflow(
     milvus_service: MilvusService,
     embedding_service: EmbeddingService,
     llm_service: LLMService,
-    web_search_service: WebSearchService = None
+    web_search_service: WebSearchService = None,
+    lexical_service=None
 ) -> StateGraph:
     """
     Create the Corrective RAG (CRAG) workflow graph
@@ -53,7 +54,8 @@ def create_rag_workflow(
         milvus_service=milvus_service,
         embedding_service=embedding_service,
         llm_service=llm_service,
-        web_search_service=web_search_service
+        web_search_service=web_search_service,
+        lexical_service=lexical_service
     )
 
     # Create the graph

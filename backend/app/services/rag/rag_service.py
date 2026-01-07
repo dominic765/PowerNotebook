@@ -5,6 +5,7 @@ High-level service wrapper for the RAG (CRAG) workflow
 
 from typing import Dict, List, Any
 from app.services.rag.workflow import create_rag_workflow
+from app.services.shared.lexical_service import LexicalBM25Service
 from app.database.milvus_client import MilvusService
 from app.services.shared.embedding_service import EmbeddingService
 from app.services.shared.llm_service import LLMService
@@ -39,11 +40,14 @@ class RAGService:
         self.web_search = web_search_service
 
         # Create workflow
+        lexical_service = LexicalBM25Service(milvus_service)
+
         self.workflow = create_rag_workflow(
             milvus_service=milvus_service,
             embedding_service=embedding_service,
             llm_service=llm_service,
-            web_search_service=web_search_service
+            web_search_service=web_search_service,
+            lexical_service=lexical_service
         )
 
         logger.info("RAG Service initialized")

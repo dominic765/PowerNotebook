@@ -12,6 +12,7 @@ import uuid
 from ...models.chat import ChatRequest, ChatResponse, ChatMessage
 from ...models.user import UserResponse
 from ...services.rag.workflow import create_rag_workflow
+from ...services.shared.lexical_service import LexicalBM25Service
 from ...api.deps import (
     get_milvus_service,
     get_embedding_service,
@@ -78,11 +79,13 @@ async def chat(
                 faq_service=faq_service
             )
         
-        # Create and run RAG workflow
+        # Create and run RAG workflow (lexical-first)
+        lexical_service = LexicalBM25Service(milvus)
         workflow = create_rag_workflow(
             milvus_service=milvus,
             embedding_service=embedding_service,
-            llm_service=llm_service
+            llm_service=llm_service,
+            lexical_service=lexical_service
         )
         
         # Log web search status

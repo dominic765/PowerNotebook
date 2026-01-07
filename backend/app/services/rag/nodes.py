@@ -18,11 +18,12 @@ class GraphNodes:
     Each node takes state and returns updated state
     """
 
-    def __init__(self, milvus_service, embedding_service, llm_service, web_search_service=None):
+    def __init__(self, milvus_service, embedding_service, llm_service, web_search_service=None, lexical_service=None):
         self.milvus = milvus_service
         self.embedding = embedding_service
         self.llm = llm_service
         self.web_search_svc = web_search_service  # Renamed to avoid conflict with method
+        self.lexical = lexical_service  # Optional lexical/BM25 service
 
     async def retrieve(self, state: GraphState) -> Dict:
         """
@@ -39,21 +40,86 @@ class GraphNodes:
         logger.info(f"Searching for notebook_id: {notebook_id}")
         logger.info(f"Query: {question[:100]}...")
 
-        # Generate query embedding
-        query_embedding = await self.embedding.embed_query(question)
+        # --- Lexical search first (if configured) ---
+        lexical_docs = []
+        if self.lexical:
+            try:
+                lexical_docs = await self.lexical.search(question, notebook_id, top_k=20)
+                for d in lexical_docs:
+                    if "score_bm25" not in d:
+                        d["score_bm25"] = d.get("score", 0) or 0
+            except Exception as e:
+                logger.warning(f"[retrieve] lexical search failed: {e}")
+        else:
+            logger.info("[retrieve] routing=lexical_skipped (no lexical service)")
 
-        # Search Milvus
-        documents = await self.milvus.search(
+        # --- Vector search (fallback/augment) ---
+        query_embedding = await self.embedding.embed_query(question)
+        vector_docs = await self.milvus.search(
             query_embedding=query_embedding,
             notebook_id=notebook_id,
-            top_k=5
+            top_k=20
         )
+
+        routing = "lexical+vector" if lexical_docs else "vector_only"
+
+        # --- Normalize, boost, merge ---
+        bm_scores = [d.get("score_bm25", 0) or 0 for d in lexical_docs]
+        emb_scores = [d.get("score", 0) or 0 for d in vector_docs]
+        bm_max, bm_min = (max(bm_scores), min(bm_scores)) if bm_scores else (1e-6, 0.0)
+        bm75 = sorted(bm_scores)[int(0.75 * (len(bm_scores) - 1))] if bm_scores else 0.0
+        max_emb = max(emb_scores) if emb_scores else 1e-6
+
+        alpha = 0.6
+        combined_docs = []
+
+        def phrase_boost(doc_text: str, q: str, bm_norm: float, max_boost: float = 0.1) -> float:
+            doc_tokens = (doc_text or "").lower().split()
+            q_tokens_local = (q or "").lower().split()
+            if len(q_tokens_local) < 2:
+                return bm_norm
+            phrase_local = " ".join(q_tokens_local[:2])
+            if phrase_local and phrase_local in " ".join(doc_tokens):
+                bm_norm += 0.05
+            overlap = sum(1 for t in q_tokens_local if t in doc_tokens)
+            ratio = overlap / max(1, len(set(q_tokens_local)))
+            bm_norm += min(max_boost, 0.05 * ratio)
+            return min(1.0, bm_norm)
+
+        def combine_doc(doc, bm, emb):
+            emb_norm = emb / (max_emb + 1e-6)
+            bm_norm = (bm - bm_min) / (bm_max - bm_min + 1e-6) if bm_scores else 0.0
+            if bm_scores and (bm_norm >= 0.8 or bm >= bm75 * 1.2):
+                bm_norm = min(1.0, bm_norm + 0.1)
+            bm_norm = phrase_boost(doc.get("text", ""), question, bm_norm)
+            combined_score = alpha * emb_norm + (1 - alpha) * bm_norm
+            doc["score_emb_norm"] = emb_norm
+            doc["score_bm25_norm"] = bm_norm
+            doc["score_combined"] = combined_score
+            return doc
+
+        for doc in lexical_docs:
+            combined_docs.append(combine_doc(doc, doc.get("score_bm25", 0) or 0, doc.get("score", 0) or 0))
+        for doc in vector_docs:
+            combined_docs.append(combine_doc(doc, doc.get("score_bm25", 0) or 0, doc.get("score", 0) or 0))
+
+        dedup = {}
+        for doc in combined_docs:
+            key = (doc.get("document_id"), doc.get("chunk_index"))
+            if key not in dedup or doc.get("score_combined", 0) > dedup[key].get("score_combined", 0):
+                dedup[key] = doc
+        merged = list(dedup.values())
+
+        top_k = 5
+        documents = sorted(merged, key=lambda d: d.get("score_combined", 0), reverse=True)[:top_k]
 
         for i, doc in enumerate(documents):
             logger.info(
-                f"[retrieve] doc#{i+1} id={doc.get('document_id','?')} "
+                f"[retrieve] routing={routing} doc#{i+1} id={doc.get('document_id','?')} "
                 f"file={doc.get('filename','?')} "
-                f"score={doc.get('score', 'n/a')} "
+                f"bm25_norm={doc.get('score_bm25_norm','n/a')} "
+                f"emb_norm={doc.get('score_emb_norm','n/a')} "
+                f"combined={doc.get('score_combined','n/a')} "
                 f"text_preview={doc.get('text','')[:200].replace(chr(10), ' ')}"
             )
             

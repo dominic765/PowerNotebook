@@ -37,11 +37,45 @@ export interface WebSource {
   score: number
 }
 
+// Enhanced Citation with file-type-specific metadata
+export interface Citation {
+  citation_id: number
+  document_id: string
+  filename: string
+  file_type: string
+  raw_text: string
+  chunk_index: number
+  relevance_score: number
+  citation_text: string
+  source_type?: string
+
+  // PDF fields
+  page_number?: number
+  paragraph_start?: number
+  paragraph_end?: number
+
+  // DOCX fields
+  heading?: string
+  heading_level?: number
+  section_path?: string
+  is_table?: boolean
+  table_name?: string
+
+  // TXT fields
+  line_start?: number
+  line_end?: number
+
+  // Position fields
+  char_start?: number
+  char_end?: number
+}
+
 export interface Message {
   id: string
   role: 'user' | 'assistant'
   content: string
   sources?: Source[]
+  citations?: Citation[]
   web_sources?: WebSource[]
   timestamp: string
 }
@@ -117,6 +151,7 @@ export interface QuestionResult {
 export interface ChatResponse {
   response: string
   sources: Source[]
+  citations?: Citation[]
   web_sources?: WebSource[]
   metadata?: Record<string, any>
 }

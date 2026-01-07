@@ -4,6 +4,7 @@ Node functions for the Corrective RAG (CRAG) LangGraph workflow
 """
 
 from typing import Dict, List
+import re
 from app.services.rag.state import GraphState
 from app.utils.logger import setup_logger
 
@@ -199,33 +200,108 @@ class GraphNodes:
         chat_history = state.get("chat_history", [])
         used_web_search = state.get("used_web_search", False)
 
-        # Build context from documents
+        # Build context from documents and enhanced citations
         context_parts = []
-        sources_dict = {}  # Group by document_id to avoid duplicates
+        citations = []  # Enhanced citations with full metadata
+        citation_id = 1
+
+        logger.info(f"Building citations from {len(documents)} documents")
 
         if documents:
             context_parts.append("=== Thông tin từ tài liệu của bạn ===")
             for doc in documents:
                 context_parts.append(doc.get("text", ""))
 
-                # Group sources by document_id (deduplicate)
-                doc_id = doc.get("document_id", "")
-                if doc_id and doc_id not in sources_dict:
-                    sources_dict[doc_id] = {
-                        "document_id": doc_id,
-                        "filename": doc.get("filename", ""),
-                        "chunk_index": doc.get("chunk_index", 0),
-                        "text_preview": doc.get("text", "")[:200],
-                        "relevance_score": doc.get("score", 0),
-                        "source_type": "document"
-                    }
-                elif doc_id in sources_dict:
-                    # Update with higher relevance score if found
-                    if doc.get("score", 0) > sources_dict[doc_id]["relevance_score"]:
-                        sources_dict[doc_id]["relevance_score"] = doc.get("score", 0)
+                # Create enhanced citation
+                file_type = doc.get("file_type", "txt")
+                logger.info(f"Creating citation {citation_id} - file_type: {file_type}, filename: {doc.get('filename')}")
+                citation = {
+                    "citation_id": citation_id,
+                    "document_id": doc.get("document_id", ""),
+                    "filename": doc.get("filename", ""),
+                    "file_type": file_type,
+                    "raw_text": doc.get("text", ""),
+                    "chunk_index": doc.get("chunk_index", 0),
+                    "relevance_score": doc.get("score", 0),
+                    "source_type": "document"
+                }
 
-        # Convert to list
-        sources = list(sources_dict.values())
+                # Add file-type-specific citation metadata
+                if file_type == "pdf":
+                    citation.update({
+                        "page_number": doc.get("page_number"),
+                        "paragraph_start": doc.get("paragraph_start"),
+                        "paragraph_end": doc.get("paragraph_end"),
+                        "char_start": doc.get("char_start"),
+                        "char_end": doc.get("char_end")
+                    })
+                    # Format citation text
+                    page = doc.get("page_number", "?")
+                    citation["citation_text"] = f"[{citation_id}] {doc.get('filename', '')}, page {page}"
+
+                elif file_type == "docx":
+                    citation.update({
+                        "heading": doc.get("heading"),
+                        "heading_level": doc.get("heading_level"),
+                        "section_path": doc.get("section_path"),
+                        "is_table": doc.get("is_table", False),
+                        "table_name": doc.get("table_name"),
+                        "paragraph_start": doc.get("paragraph_start"),
+                        "paragraph_end": doc.get("paragraph_end"),
+                        "char_start": doc.get("char_start"),
+                        "char_end": doc.get("char_end")
+                    })
+                    # Format citation text
+                    heading = doc.get("heading", "(No Heading)")
+                    if doc.get("is_table"):
+                        table_name = doc.get("table_name", "Table")
+                        citation["citation_text"] = f"[{citation_id}] {doc.get('filename', '')}, {table_name}"
+                    else:
+                        citation["citation_text"] = f"[{citation_id}] {doc.get('filename', '')}, '{heading}'"
+
+                elif file_type == "txt":
+                    citation.update({
+                        "line_start": doc.get("line_start"),
+                        "line_end": doc.get("line_end"),
+                        "paragraph_start": doc.get("paragraph_start"),
+                        "paragraph_end": doc.get("paragraph_end")
+                    })
+                    # Format citation text
+                    line_start = doc.get("line_start", "?")
+                    line_end = doc.get("line_end", "?")
+                    citation["citation_text"] = f"[{citation_id}] {doc.get('filename', '')}, lines {line_start}-{line_end}"
+
+                # Log citation metadata for debugging
+                logger.info(f"Citation {citation_id} metadata: page={citation.get('page_number')}, heading={citation.get('heading')}, lines={citation.get('line_start')}-{citation.get('line_end')}")
+
+                citations.append(citation)
+                citation_id += 1
+
+        logger.info(f"Total citations created: {len(citations)}")
+
+        # Build citation catalog for LLM enforcement
+        citation_catalog = ""
+        if citations:
+            def _format_location(c: Dict) -> str:
+                ftype = c.get("file_type")
+                if ftype == "pdf":
+                    return f"page {c.get('page_number', '?')}"
+                if ftype == "docx":
+                    if c.get("is_table"):
+                        return c.get("table_name", "table")
+                    return c.get("heading", "heading")
+                if ftype == "txt":
+                    return f"lines {c.get('line_start', '?')}-{c.get('line_end', '?')}"
+                return ""
+
+            catalog_lines = []
+            for c in citations:
+                preview = c.get("raw_text", "").replace("\n", " ")[:200]
+                catalog_lines.append(
+                    f"- [cid:{c['citation_id']}] {c.get('filename', '')} | {c.get('file_type', '?')} | "
+                    f"{_format_location(c)} | chunk {c.get('chunk_index', '?')} | score {(c.get('relevance_score') or 0):.2f} | {preview}"
+                )
+            citation_catalog = "\n".join(catalog_lines)
 
         # Add web results to context if available
         if web_results:
@@ -240,18 +316,41 @@ class GraphNodes:
             # No sources at all
             context = "Không tìm thấy thông tin liên quan trong tài liệu hoặc trên web."
 
-        # Generate response
+        # Log first citation for debugging
+        logger.info(f"Check final context feed to LLM: {context}")
+
+        # Generate response with strict inline-citation rules
         answer = await self.llm.generate_response(
             question=question,
             context=context,
-            chat_history=chat_history
+            chat_history=chat_history,
+            citation_catalog=citation_catalog
         )
 
-        logger.info(f"Generated answer using {len(sources)} doc sources + {len(web_sources)} web sources")
+        # Keep only citations actually referenced by the model (if any)
+        used_citation_ids = set(int(match) for match in re.findall(r"\[cid:(\d+)\]", answer))
+        if used_citation_ids:
+            logger.info(f"Answer referenced citations: {sorted(used_citation_ids)}")
+            citations = [c for c in citations if c["citation_id"] in used_citation_ids]
+        else:
+            logger.warning("No inline citations detected in answer. Returning full citation list for UI.")
+
+        # Backward compatible sources aligned with (possibly filtered) citations
+        sources = [{
+            "document_id": c["document_id"],
+            "filename": c["filename"],
+            "chunk_index": c["chunk_index"],
+            "text_preview": c["raw_text"][:200],
+            "relevance_score": c["relevance_score"],
+            "source_type": "document"
+        } for c in citations]
+
+        logger.info(f"Generated answer using {len(citations)} cited docs + {len(web_sources)} web sources")
 
         return {
             "answer": answer,
-            "sources": sources,
+            "sources": sources,  # Backward compatible format
+            "citations": citations,  # Enhanced citations with metadata
             "web_sources": web_sources,
             "used_web_search": used_web_search,
             "steps": ["generate"]

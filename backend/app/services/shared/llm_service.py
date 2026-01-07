@@ -173,18 +173,28 @@ class LLMService:
         question: str,
         context: str,
         chat_history: List[Dict] = None,
-        language: str = "Vietnamese"
+        language: str = "Vietnamese",
+        citation_catalog: str = ""
     ) -> str:
         """
-        Generate a RAG response with context
+        Generate a RAG response with context and STRICT inline citations.
+        The model must ONLY cite from citation_catalog using [cid:ID] markers.
         """
-        system_prompt = f"""Bạn là trợ lý AI thông minh, trả lời câu hỏi dựa trên ngữ cảnh được cung cấp.
+        # Strict system prompt to enforce 1-claim-1-cite and force using provided citation IDs
+        system_prompt = f"""Bạn là trợ lý AI trích dẫn nghiêm ngặt, trả lời dựa trên NGUỒN ĐƯỢC CUNG CẤP.
 
-Quy tắc:
-1. Chỉ trả lời dựa trên thông tin trong ngữ cảnh
-2. Nếu không tìm thấy thông tin, hãy nói rõ
-3. Trả lời bằng tiếng Việt, rõ ràng và súc tích
-4. Trích dẫn nguồn khi có thể
+QUY TẮC BẮT BUỘC:
+- Mỗi mệnh đề quan trọng phải có ít nhất 1 trích dẫn.
+- Chỉ dùng các citation trong danh sách cho phép, với cú pháp [cid:ID] (ví dụ [cid:2]).
+- Không được bịa hoặc đổi số ID. Không dùng các dạng [1], [2] tự nghĩ.
+- Nếu thiếu thông tin để trích dẫn, hãy nói rõ và KHÔNG bịa cite.
+
+Cách chèn trích dẫn:
+- Đặt [cid:X] ngay sau câu hoặc thông tin lấy từ nguồn đó.
+- Có thể dùng nhiều cite cho một câu: [cid:2][cid:5].
+
+Danh sách citation được phép (cid = citation_id):
+{citation_catalog if citation_catalog else '(Không có citation nào được phép)'}
 
 Ngữ cảnh:
 {context}"""

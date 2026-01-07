@@ -88,24 +88,36 @@ async def upload_document(
             await f.write(content)
         
         logger.info(f"Saved file: {file_path}")
-        
-        # Extract text
+
+        # Extract structured data with metadata
         processor = DocumentProcessor()
-        text = processor.extract_text(file_path)
-        
-        if not text.strip():
+        structured_data = processor.extract_structured(file_path)
+
+        file_type = structured_data["file_type"]
+        plain_text = structured_data["plain_text"]
+
+        if not plain_text.strip():
             raise HTTPException(status_code=400, detail="Could not extract text from document")
-        
-        logger.info(f"Extracted {len(text)} characters from document")
-        
-        # Chunk text
+
+        logger.info(f"Extracted {len(plain_text)} characters from {file_type.upper()} document")
+
+        # Smart chunking based on file type
         chunker = TextChunker(
             chunk_size=settings.CHUNK_SIZE,
             chunk_overlap=settings.CHUNK_OVERLAP
         )
-        chunks = chunker.chunk_text(text)
-        
-        logger.info(f"Created {len(chunks)} chunks")
+
+        if file_type == "pdf":
+            chunks = chunker.chunk_pdf(structured_data["data"])
+        elif file_type == "docx":
+            chunks = chunker.chunk_docx(structured_data["data"])
+        elif file_type == "txt":
+            chunks = chunker.chunk_txt(structured_data["data"], line_tracking=True)
+        else:
+            # Fallback to regular chunking
+            chunks = chunker.chunk_text(plain_text)
+
+        logger.info(f"Created {len(chunks)} chunks using {file_type.upper()}-specific strategy")
         
         # Generate embeddings
         embeddings = await embedding_service.embed_texts([c["text"] for c in chunks])
@@ -115,7 +127,7 @@ async def upload_document(
         # Generate document summary and key topics
         summarizer_service = get_summarizer_service()
         summary_result = await summarizer_service.generate_document_summary(
-            text=text,
+            text=plain_text,
             filename=file.filename
         )
 

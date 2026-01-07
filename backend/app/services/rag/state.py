@@ -47,7 +47,8 @@ class GraphState(TypedDict):
 
     # Output
     answer: str
-    sources: List[Dict]
+    sources: List[Dict]  # Backward compatible format
+    citations: List[Dict]  # Enhanced citations with file-type-specific metadata
     web_sources: List[WebSource]  # Separate web sources for UI display
 
     # Control flags

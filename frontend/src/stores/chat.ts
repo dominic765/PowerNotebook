@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { chatApi, summaryApi } from '@/services/api'
-import type { WebSource } from '@/types'
+import type { WebSource, Citation } from '@/types'
 
 export interface Message {
   id: string
@@ -14,6 +14,7 @@ export interface Message {
     text_preview: string
     relevance_score: number
   }>
+  citations?: Citation[]
   webSources?: WebSource[]
   timestamp: Date
 }
@@ -59,15 +60,25 @@ export const useChatStore = defineStore('chat', () => {
         enable_web_search: enableWebSearch
       })
 
+      // Debug: Log API response
+      console.log('[ChatStore] API response.data:', response.data)
+      console.log('[ChatStore] Citations from API:', response.data.citations)
+      console.log('[ChatStore] Citations length:', response.data.citations?.length || 0)
+
       // Add assistant message
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
         role: 'assistant',
         content: response.data.message,
         sources: response.data.sources,
+        citations: response.data.citations,
         webSources: response.data.web_sources,
         timestamp: new Date()
       }
+
+      console.log('[ChatStore] Assistant message created:', assistantMessage)
+      console.log('[ChatStore] Message citations:', assistantMessage.citations)
+
       messages.value.push(assistantMessage)
 
       return assistantMessage

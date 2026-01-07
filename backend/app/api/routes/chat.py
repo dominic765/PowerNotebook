@@ -101,9 +101,16 @@ async def chat(
         updated_history.append(ChatMessage(role="user", content=request.message))
         updated_history.append(ChatMessage(role="assistant", content=result["answer"]))
 
+        # Log citations for debugging
+        citations = result.get("citations", [])
+        logger.info(f"API returning {len(citations)} citations to frontend")
+        if citations:
+            logger.info(f"First citation: file_type={citations[0].get('file_type')}, filename={citations[0].get('filename')}")
+
         return ChatResponse(
             message=result["answer"],
             sources=result.get("sources", []),
+            citations=citations,  # Enhanced citations
             web_sources=result.get("web_sources", []),
             metadata={
                 "workflow_steps": result.get("steps", []),

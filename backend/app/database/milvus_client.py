@@ -60,7 +60,7 @@ class MilvusService:
                 enable_dynamic_field=True
             )
             
-            # Add fields
+            # Add fields (base fields - required)
             schema.add_field(field_name="id", datatype=DataType.VARCHAR, is_primary=True, max_length=128)
             schema.add_field(field_name="vector", datatype=DataType.FLOAT_VECTOR, dim=settings.EMBEDDING_DIMENSION)
             schema.add_field(field_name="document_id", datatype=DataType.VARCHAR, max_length=128)
@@ -69,6 +69,14 @@ class MilvusService:
             schema.add_field(field_name="chunk_index", datatype=DataType.INT64)
             schema.add_field(field_name="text", datatype=DataType.VARCHAR, max_length=8000)
             schema.add_field(field_name="word_count", datatype=DataType.INT64)
+            schema.add_field(field_name="file_type", datatype=DataType.VARCHAR, max_length=10)  # pdf, docx, txt
+
+            # NOTE: All other citation metadata fields will be stored as dynamic fields
+            # Milvus doesn't support nullable fields, so we use enable_dynamic_field=True
+            # Dynamic fields: page_number, paragraph_start, paragraph_end (PDF)
+            # heading, heading_level, section_path, is_table, table_name (DOCX)
+            # line_start, line_end (TXT)
+            # char_start, char_end (common)
             
             # Create index params
             index_params = self.client.prepare_index_params()
@@ -121,16 +129,52 @@ class MilvusService:
             data = []
             for i, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
                 chunk_id = f"{doc_id}_{i}"
-                data.append({
+
+                # Base fields (always present)
+                chunk_data = {
                     "id": chunk_id,
                     "vector": embedding,
                     "document_id": doc_id,
                     "notebook_id": notebook_id,
                     "filename": filename,
                     "chunk_index": i,
-                    "text": chunk["text"][:2000],  # Limit text length for storage
-                    "word_count": chunk.get("word_count", 0)
-                })
+                    "text": chunk["text"][:8000],  # Increased to 8000 for full chunks
+                    "word_count": chunk.get("word_count", 0),
+                    "file_type": chunk.get("file_type", "txt")
+                }
+
+                # Add file-type-specific metadata
+                file_type = chunk.get("file_type", "txt")
+
+                if file_type == "pdf":
+                    chunk_data.update({
+                        "page_number": chunk.get("page_number"),
+                        "paragraph_start": chunk.get("paragraph_start"),
+                        "paragraph_end": chunk.get("paragraph_end"),
+                        "char_start": chunk.get("char_start"),
+                        "char_end": chunk.get("char_end")
+                    })
+                elif file_type == "docx":
+                    chunk_data.update({
+                        "heading": chunk.get("heading", "")[:500] if chunk.get("heading") else None,
+                        "heading_level": chunk.get("heading_level"),
+                        "section_path": chunk.get("section_path", "")[:1000] if chunk.get("section_path") else None,
+                        "is_table": chunk.get("is_table", False),
+                        "table_name": chunk.get("table_name", "")[:200] if chunk.get("table_name") else None,
+                        "paragraph_start": chunk.get("paragraph_start"),
+                        "paragraph_end": chunk.get("paragraph_end"),
+                        "char_start": chunk.get("char_start"),
+                        "char_end": chunk.get("char_end")
+                    })
+                elif file_type == "txt":
+                    chunk_data.update({
+                        "line_start": chunk.get("line_start"),
+                        "line_end": chunk.get("line_end"),
+                        "paragraph_start": chunk.get("paragraph_start"),
+                        "paragraph_end": chunk.get("paragraph_end")
+                    })
+
+                data.append(chunk_data)
             
             self.client.insert(
                 collection_name=self.collection_name,
@@ -173,7 +217,7 @@ class MilvusService:
                 data=[query_embedding],
                 limit=top_k,
                 filter=f'notebook_id == "{notebook_id}"',
-                output_fields=["document_id", "filename", "chunk_index", "text"]
+                output_fields=["*"]  # Get all fields including dynamic fields
             )
             
             # Process results - NO threshold filter, return all results
@@ -181,14 +225,51 @@ class MilvusService:
             processed = []
             for hits in results:
                 for hit in hits:
-                    processed.append({
+                    entity = hit["entity"]
+
+                    # Base fields
+                    chunk_result = {
                         "id": hit["id"],
-                        "document_id": hit["entity"]["document_id"],
-                        "filename": hit["entity"]["filename"],
-                        "chunk_index": hit["entity"]["chunk_index"],
-                        "text": hit["entity"]["text"],
-                        "score": hit["distance"]
-                    })
+                        "document_id": entity["document_id"],
+                        "filename": entity["filename"],
+                        "chunk_index": entity["chunk_index"],
+                        "text": entity["text"],
+                        "score": hit["distance"],
+                        "file_type": entity.get("file_type", "txt")
+                    }
+
+                    # Add file-type-specific metadata
+                    file_type = entity.get("file_type", "txt")
+
+                    if file_type == "pdf":
+                        chunk_result.update({
+                            "page_number": entity.get("page_number"),
+                            "paragraph_start": entity.get("paragraph_start"),
+                            "paragraph_end": entity.get("paragraph_end"),
+                            "char_start": entity.get("char_start"),
+                            "char_end": entity.get("char_end")
+                        })
+                    elif file_type == "docx":
+                        chunk_result.update({
+                            "heading": entity.get("heading"),
+                            "heading_level": entity.get("heading_level"),
+                            "section_path": entity.get("section_path"),
+                            "is_table": entity.get("is_table", False),
+                            "table_name": entity.get("table_name"),
+                            "paragraph_start": entity.get("paragraph_start"),
+                            "paragraph_end": entity.get("paragraph_end"),
+                            "char_start": entity.get("char_start"),
+                            "char_end": entity.get("char_end")
+                        })
+                    elif file_type == "txt":
+                        chunk_result.update({
+                            "line_start": entity.get("line_start"),
+                            "line_end": entity.get("line_end"),
+                            "paragraph_start": entity.get("paragraph_start"),
+                            "paragraph_end": entity.get("paragraph_end")
+                        })
+
+                    processed.append(chunk_result)
             
             logger.info(f"Retrieved {len(processed)} documents")
             return processed

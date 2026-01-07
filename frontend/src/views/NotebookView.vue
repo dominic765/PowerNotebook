@@ -7,6 +7,7 @@ import { useQuizStore } from '@/stores/quiz'
 import NotebookOverview from '@/components/notebook/NotebookOverview.vue'
 import CategoryFilter from '@/components/notebook/CategoryFilter.vue'
 import EditCategoriesModal from '@/components/notebook/EditCategoriesModal.vue'
+import MessageBubble from '@/components/chat/MessageBubble.vue'
 import type { Document } from '@/stores/notebook'
 import {
   ArrowLeft,
@@ -22,7 +23,6 @@ import {
   Loader2,
   Trash2,
   Globe,
-  ExternalLink,
   Filter
 } from 'lucide-vue-next'
 
@@ -201,13 +201,6 @@ function scrollToBottom() {
     }
   })
 }
-
-function formatMessage(content: string) {
-  // Simple markdown-like formatting
-  return content
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n/g, '<br>')
-}
 </script>
 
 <template>
@@ -371,63 +364,17 @@ function formatMessage(content: string) {
           </div>
           
           <!-- Messages -->
-          <div
+          <MessageBubble
             v-for="message in chatStore.messages"
             :key="message.id"
-            class="flex animate-slide-up"
-            :class="message.role === 'user' ? 'justify-end' : 'justify-start'"
-          >
-            <div
-              class="max-w-[80%] px-5 py-4"
-              :class="message.role === 'user' ? 'message-user' : 'message-assistant'"
-            >
-              <div v-html="formatMessage(message.content)"></div>
-              
-              <!-- Sources -->
-              <div 
-                v-if="message.sources?.length" 
-                class="mt-4 pt-3 border-t border-surface-200/50"
-              >
-                <p class="text-xs font-medium text-surface-500 mb-2">📚 Nguồn tham khảo:</p>
-                <div class="space-y-1.5">
-                  <div 
-                    v-for="source in message.sources.slice(0, 3)" 
-                    :key="source.document_id"
-                    class="text-xs text-surface-600 bg-primary-50 rounded-lg px-3 py-1.5 flex items-center gap-2"
-                  >
-                    <FileText class="w-3 h-3 text-primary-500" />
-                    {{ source.filename }}
-                  </div>
-                </div>
-              </div>
-              
-              <!-- Web Sources (CRAG) -->
-              <div 
-                v-if="message.webSources?.length" 
-                class="mt-4 pt-3 border-t border-surface-200/50"
-              >
-                <p class="text-xs font-medium text-surface-500 mb-2">🌐 Nguồn từ web:</p>
-                <div class="space-y-2">
-                  <a 
-                    v-for="(webSource, idx) in message.webSources.slice(0, 3)" 
-                    :key="idx"
-                    :href="webSource.url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="block text-xs bg-blue-50 hover:bg-blue-100 rounded-lg px-3 py-2 transition-colors"
-                  >
-                    <div class="flex items-start gap-2">
-                      <ExternalLink class="w-3 h-3 text-blue-500 mt-0.5 flex-shrink-0" />
-                      <div class="flex-1 min-w-0">
-                        <p class="font-medium text-blue-700 truncate">{{ webSource.title }}</p>
-                        <p class="text-surface-500 text-xs mt-0.5 line-clamp-2">{{ webSource.content }}</p>
-                      </div>
-                    </div>
-                  </a>
-                </div>
-              </div>
-            </div>
-          </div>
+            :message-id="message.id"
+            :role="message.role"
+            :content="message.content"
+            :sources="message.sources"
+            :citations="message.citations"
+            :web-sources="message.webSources"
+            :timestamp="message.timestamp?.toString()"
+          />
           
           <!-- Loading indicator -->
           <div v-if="chatStore.isLoading" class="flex justify-start animate-fade-in">

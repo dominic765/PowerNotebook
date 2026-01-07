@@ -1,33 +1,82 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watchEffect, ref } from 'vue'
 import { User, Bot, Copy, Check } from 'lucide-vue-next'
-import { ref } from 'vue'
-import type { WebSource } from '@/types'
+import type { WebSource, Citation } from '@/types'
 import WebSourcesPanel from './WebSourcesPanel.vue'
+import CitationsPanel from './CitationsPanel.vue'
+import InlineCitationBadge from './InlineCitationBadge.vue'
 
 const props = defineProps<{
   role: 'user' | 'assistant'
   content: string
+  messageId?: string
   sources?: Array<{
     document_id: string
     filename: string
     chunk_index: number
     score?: number
   }>
+  citations?: Citation[]
   webSources?: WebSource[]
   timestamp?: string
 }>()
 
 const copied = ref(false)
+const forceOpenCitationId = ref<number | null>(null)
+const idPrefix = computed(() => props.messageId ? `msg-${props.messageId}` : 'citation')
 
-const formattedContent = computed(() => {
-  // Convert markdown-like formatting
-  return props.content
+// Debug: Watch for citations changes
+watchEffect(() => {
+  if (props.role === 'assistant') {
+    console.log('[MessageBubble] Citations prop:', props.citations)
+    console.log('[MessageBubble] Citations length:', props.citations?.length || 0)
+    console.log('[MessageBubble] Should show CitationsPanel:', props.citations?.length && props.role === 'assistant')
+  }
+})
+
+type RenderSegment = { type: 'text'; html: string } | { type: 'citation'; id: number }
+
+function formatText(text: string) {
+  return text
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.*?)\*/g, '<em>$1</em>')
     .replace(/`(.*?)`/g, '<code class="bg-surface-100 px-1 rounded">$1</code>')
     .replace(/\n/g, '<br>')
+}
+
+const renderedSegments = computed<RenderSegment[]>(() => {
+  const segments: RenderSegment[] = []
+  const regex = /\[cid:(\d+)\]/g
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  const content = props.content || ''
+
+  while ((match = regex.exec(content)) !== null) {
+    if (match.index > lastIndex) {
+      const text = content.slice(lastIndex, match.index)
+      segments.push({ type: 'text', html: formatText(text) })
+    }
+    segments.push({ type: 'citation', id: Number(match[1]) })
+    lastIndex = regex.lastIndex
+  }
+
+  if (lastIndex < content.length) {
+    const text = content.slice(lastIndex)
+    segments.push({ type: 'text', html: formatText(text) })
+  }
+
+  // If no citations present, return single text segment with formatting
+  if (segments.length === 0) {
+    segments.push({ type: 'text', html: formatText(content) })
+  }
+
+  return segments
 })
+
+function handleOpenCitation(id: number) {
+  forceOpenCitationId.value = id
+}
 
 async function copyToClipboard() {
   try {
@@ -64,11 +113,21 @@ function formatTime(timestamp: string) {
     <div class="flex flex-col max-w-[80%]" :class="role === 'user' ? 'items-end' : 'items-start'">
       <div
         class="px-4 py-3 rounded-2xl"
-        :class="role === 'user' 
-          ? 'bg-primary-600 text-white rounded-br-md' 
+        :class="role === 'user'
+          ? 'bg-primary-600 text-white rounded-br-md'
           : 'bg-white border border-surface-200 text-surface-800 rounded-bl-md shadow-sm'"
       >
-        <div v-html="formattedContent" class="whitespace-pre-wrap"></div>
+        <div class="whitespace-pre-wrap citation-content">
+          <template v-for="(segment, idx) in renderedSegments" :key="idx">
+            <InlineCitationBadge
+              v-if="segment.type === 'citation'"
+              :citation-id="segment.id"
+              :target-prefix="idPrefix"
+              @open="handleOpenCitation"
+            />
+            <span v-else v-html="segment.html"></span>
+          </template>
+        </div>
         
         <!-- Sources -->
         <div 
@@ -91,11 +150,19 @@ function formatTime(timestamp: string) {
             </div>
           </div>
         </div>
-        
+
+        <!-- Enhanced Citations Panel (NEW) -->
+        <CitationsPanel
+          v-if="citations?.length"
+          :citations="citations"
+          :id-prefix="idPrefix"
+          :auto-open-id="forceOpenCitationId"
+        />
+
         <!-- Web Sources (CRAG) -->
-        <WebSourcesPanel 
-          v-if="webSources?.length && role === 'assistant'" 
-          :sources="webSources" 
+        <WebSourcesPanel
+          v-if="webSources?.length && role === 'assistant'"
+          :sources="webSources"
         />
       </div>
       

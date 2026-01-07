@@ -4,7 +4,7 @@ import { Sparkles } from 'lucide-vue-next'
 import MessageBubble from './MessageBubble.vue'
 import ChatInput from './ChatInput.vue'
 import LoadingSpinner from '../common/LoadingSpinner.vue'
-import type { WebSource } from '@/types'
+import type { WebSource, Citation } from '@/types'
 
 interface Message {
   id: string
@@ -16,6 +16,7 @@ interface Message {
     chunk_index: number
     score?: number
   }>
+  citations?: Citation[]
   webSources?: WebSource[]
   timestamp: string
 }
@@ -79,9 +80,11 @@ function handleSend(message: string) {
       <MessageBubble
         v-for="message in messages"
         :key="message.id"
+        :message-id="message.id"
         :role="message.role"
         :content="message.content"
         :sources="message.sources"
+        :citations="message.citations"
         :web-sources="message.webSources"
         :timestamp="message.timestamp"
       />

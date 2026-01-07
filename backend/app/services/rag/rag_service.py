@@ -84,7 +84,11 @@ class RAGService:
                 "web_sources": [],
                 "steps": [],
                 "retrieval_count": 0,
-                "used_web_search": False
+                "used_web_search": False,
+                # Quality signals (will be set/updated in nodes.grade_documents)
+                "coverage_score": 0.0,
+                "answerable": False,
+                "citable": False,
             }
 
             # Run workflow

@@ -49,6 +49,14 @@ class GraphNodes:
             top_k=5
         )
 
+        for i, doc in enumerate(documents):
+            logger.info(
+                f"[retrieve] doc#{i+1} id={doc.get('document_id','?')} "
+                f"file={doc.get('filename','?')} "
+                f"score={doc.get('score', 'n/a')} "
+                f"text_preview={doc.get('text','')[:200].replace(chr(10), ' ')}"
+            )
+            
         retrieval_count = state.get("retrieval_count", 0) + 1
 
         logger.info(f"Retrieved {len(documents)} documents")
@@ -71,32 +79,84 @@ class GraphNodes:
         question = state["question"]
         documents = state.get("documents", [])
 
+        # Default quality signals
+        default_resp = {
+            "filtered_documents": [],
+            "web_search_needed": False,
+            "steps": ["grade_documents"],
+            "coverage_score": 0.0,
+            "answerable": False,
+            "citable": False,
+        }
+
         if not documents:
-            return {
-                "filtered_documents": [],
-                "web_search_needed": True,
-                "steps": ["grade_documents"]
-            }
+            logger.info("No documents retrieved; keep web_search_needed=True")
+            default_resp["web_search_needed"] = True
+            return default_resp
 
         # Use LLM to grade relevance
-        doc_texts = [d.get("text", "") for d in documents]
-        relevance_scores = await self.llm.grade_documents(question, doc_texts)
+        try:
+            doc_texts = [d.get("text", "") for d in documents]
+            relevance_scores = await self.llm.grade_documents(question, doc_texts)
+        except Exception as e:
+            logger.warning(f"grade_documents failed, fallback to all docs: {e}")
+            for d in documents:
+                d["score"] = d.get("score", 0)
+            default_resp["filtered_documents"] = documents
+            return default_resp
 
-        # Filter relevant documents
-        filtered = [
-            doc for doc, is_relevant in zip(documents, relevance_scores)
-            if is_relevant
-        ]
+        # Attach scores to documents
+        for doc, score in zip(documents, relevance_scores):
+            doc["score"] = score
 
-        # Decide if web search is needed
-        web_search_needed = len(filtered) < 2
+        # Soft threshold based on distribution (avoid hard cutoff)
+        scores = [d.get("score", 0) or 0 for d in documents]
+        if scores:
+            p75 = sorted(scores)[int(0.75 * (len(scores) - 1))]
+            soft_thr = max(0.2, min(0.45, p75))
+        else:
+            soft_thr = 0.3
 
-        logger.info(f"Filtered to {len(filtered)} relevant documents")
+        filtered = [d for d in documents if (d.get("score", 0) or 0) >= soft_thr]
+
+        # If empty after soft filter, fallback to top-2 by score
+        if not filtered:
+            filtered = sorted(documents, key=lambda d: d.get("score", 0) or 0, reverse=True)[:2]
+
+        # Quality signals
+        if filtered:
+            sorted_scores = sorted((d.get("score", 0) or 0) for d in filtered)
+            topk = sorted_scores[-3:] if len(sorted_scores) >= 3 else sorted_scores
+            coverage_score = sum(topk) / len(topk)
+            best_rel = sorted_scores[-1]
+        else:
+            coverage_score = 0.0
+            best_rel = 0.0
+
+        # answerable: combine coverage + count + best_rel
+        answerable = (coverage_score >= 0.5) or (len(filtered) >= 2 and best_rel >= 0.35)
+
+        # citable: prefer overlap_tokens, else fallback to score+text availability
+        citable = any((d.get("overlap_tokens", 0) or 0) >= 30 for d in filtered)
+        if not citable:
+            citable = any((d.get("score", 0) or 0) >= 0.5 and d.get("text") for d in filtered)
+
+        # web_search_needed: only when no docs or quality very low
+        web_search_needed = (len(filtered) == 0) or (coverage_score < 0.25 and best_rel < 0.25)
+
+        logger.info(
+            f"Filtered={len(filtered)}/{len(documents)} soft_thr={soft_thr:.3f} "
+            f"best_rel={best_rel:.3f} coverage={coverage_score:.3f} "
+            f"answerable={answerable} citable={citable} web_search_needed={web_search_needed}"
+        )
 
         return {
             "filtered_documents": filtered,
             "web_search_needed": web_search_needed,
-            "steps": ["grade_documents"]
+            "steps": ["grade_documents"],
+            "coverage_score": coverage_score,
+            "answerable": answerable,
+            "citable": citable,
         }
 
     async def rewrite_query(self, state: GraphState) -> Dict:

@@ -9,6 +9,32 @@ from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
+ANSWERABLE_THRESHOLD = 0.6   # coverage/answerable threshold (tune as needed)
+COVERAGE_THRESHOLD   = 0.5   # minimal coverage to be acceptable
+BEST_REL_THRESHOLD   = 0.35  # minimal relevance score for evidence
+CITABLE_REQUIRED     = True  # require at least one citable chunk
+
+
+def _best_relevance(state: GraphState) -> float:
+    docs = state.get("filtered_documents", [])
+    return max((d.get("score", 0) or 0) for d in docs) if docs else 0.0
+
+
+def _is_answerable(state: GraphState) -> bool:
+    # Either explicit flag or coverage high enough
+    if state.get("answerable"):
+        return True
+    return state.get("coverage_score", 0) >= ANSWERABLE_THRESHOLD
+
+
+def _coverage_ok(state: GraphState) -> bool:
+    return state.get("coverage_score", 0) >= COVERAGE_THRESHOLD
+
+
+def _is_citable(state: GraphState) -> bool:
+    # This should be set upstream when a chunk has verbatim overlap and is not paraphrase
+    return bool(state.get("citable"))
+
 
 def decide_to_rewrite(state: GraphState) -> Literal["rewrite", "web_search", "generate"]:
     """
@@ -20,33 +46,54 @@ def decide_to_rewrite(state: GraphState) -> Literal["rewrite", "web_search", "ge
     - Web search availability
     - Force web search flag (user toggle)
     """
-    filtered_docs = state.get("filtered_documents", [])
     retrieval_count = state.get("retrieval_count", 0)
     web_search_needed = state.get("web_search_needed", False)
     force_web_search = state.get("force_web_search", False)
 
-    # If user forced web search, always do web search (alongside docs)
+    force_web_search = state.get("force_web_search", False)
+
+    answerable = _is_answerable(state)
+    coverage_ok = _coverage_ok(state)
+    citable = _is_citable(state)
+    best_rel = _best_relevance(state)
+
+    # User forced web search (only then allow web search path)
     if force_web_search:
         logger.info("Decision: web search (user enabled)")
         return "web_search"
 
-    # If we have enough relevant documents, generate
-    if len(filtered_docs) >= 2:
-        logger.info("Decision: generate (enough documents)")
+    # Not answerable or coverage low
+    if not answerable or not coverage_ok:
+        if retrieval_count < 2:
+            logger.info("Decision: rewrite (not answerable/coverage low)")
+            return "rewrite"
+        if force_web_search:
+            logger.info("Decision: web search (not answerable/coverage low after rewrite; user enabled)")
+            return "web_search"
+        logger.info("Decision: generate (web search disabled by UI)")
         return "generate"
 
-    # If first attempt and few docs, try rewriting
-    if retrieval_count == 1 and len(filtered_docs) < 2:
-        logger.info("Decision: rewrite query (first attempt, few docs)")
-        return "rewrite"
+    # Need a citable chunk
+    if CITABLE_REQUIRED and not citable:
+        if force_web_search:
+            logger.info("Decision: web search (need citable chunk; user enabled)")
+            return "web_search"
+        logger.info("Decision: generate (web search disabled by UI, no citable chunk)")
+        return "generate"
 
-    # If we've already rewritten and still few docs, try web search
-    if retrieval_count >= 2 and web_search_needed:
-        logger.info("Decision: web search (rewrite didn't help)")
-        return "web_search"
+    # Evidence relevance too low
+    if best_rel < BEST_REL_THRESHOLD:
+        if retrieval_count < 2:
+            logger.info("Decision: rewrite (evidence relevance low)")
+            return "rewrite"
+        if force_web_search:
+            logger.info("Decision: web search (evidence relevance low after rewrite; user enabled)")
+            return "web_search"
+        logger.info("Decision: generate (web search disabled by UI despite low relevance)")
+        return "generate"
 
-    # Fallback: generate with what we have
-    logger.info("Decision: generate (fallback)")
+    # Quality conditions satisfied -> generate
+    logger.info("Decision: generate (answerable & coverage ok & citable & relevance ok)")
     return "generate"
 
 
@@ -74,12 +121,25 @@ def decide_web_search(state: GraphState) -> Literal["web_search", "generate"]:
     """
     web_search_needed = state.get("web_search_needed", False)
     filtered_docs = state.get("filtered_documents", [])
+    force_web_search = state.get("force_web_search", False)
 
-    if web_search_needed and len(filtered_docs) < 2:
-        logger.info("Decision: web search needed")
-        return "web_search"
+    answerable = _is_answerable(state)
+    coverage_ok = _coverage_ok(state)
+    citable = _is_citable(state)
+    best_rel = _best_relevance(state)
 
-    logger.info("Decision: skip web search")
+    if force_web_search:
+        if web_search_needed and not filtered_docs:
+            logger.info("Decision: web search needed (no filtered docs, user enabled)")
+            return "web_search"
+        if (not answerable) or (not coverage_ok) or (CITABLE_REQUIRED and not citable) or (best_rel < BEST_REL_THRESHOLD):
+            logger.info("Decision: web search (quality conditions not met, user enabled)")
+            return "web_search"
+        logger.info("Decision: skip web search (quality conditions satisfied, user enabled)")
+        return "generate"
+
+    # Web search disabled by UI
+    logger.info("Decision: skip web search (disabled by UI)")
     return "generate"
 
 

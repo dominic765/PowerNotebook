@@ -45,6 +45,14 @@ class GraphNodes:
         if self.lexical:
             try:
                 lexical_docs = await self.lexical.search(question, notebook_id, top_k=20)
+                # Log top lexical hits (up to 20)
+                for i, doc in enumerate(lexical_docs[:20]):
+                    logger.info(
+                        f"[retrieve] lexical doc#{i+1} id={doc.get('document_id','?')} "
+                        f"file={doc.get('filename','?')} "
+                        f"bm25={doc.get('score_bm25','n/a')} "
+                        f"text_full={doc.get('text','')}"
+                    )
                 for d in lexical_docs:
                     if "score_bm25" not in d:
                         d["score_bm25"] = d.get("score", 0) or 0
@@ -66,12 +74,20 @@ class GraphNodes:
         # --- Normalize, boost, merge ---
         bm_scores = [d.get("score_bm25", 0) or 0 for d in lexical_docs]
         emb_scores = [d.get("score", 0) or 0 for d in vector_docs]
-        bm_max, bm_min = (max(bm_scores), min(bm_scores)) if bm_scores else (1e-6, 0.0)
-        bm75 = sorted(bm_scores)[int(0.75 * (len(bm_scores) - 1))] if bm_scores else 0.0
+        bm_top = max(bm_scores) if bm_scores else 0.0
         max_emb = max(emb_scores) if emb_scores else 1e-6
 
-        alpha = 0.6
+        # Dynamic alpha based on BM25 confidence
+        bm_conf = bm_top / (bm_top + 1e-6) if bm_top > 0 else 0.0
+        if bm_conf >= 0.8:
+            alpha = 0.4  # favor lexical when strong BM25
+        elif bm_conf >= 0.5:
+            alpha = 0.5
+        else:
+            alpha = 0.6  # favor embedding when BM25 weak
+
         combined_docs = []
+        q_tokens = (question or "").split()
 
         def phrase_boost(doc_text: str, q: str, bm_norm: float, max_boost: float = 0.1) -> float:
             doc_tokens = (doc_text or "").lower().split()
@@ -86,31 +102,40 @@ class GraphNodes:
             bm_norm += min(max_boost, 0.05 * ratio)
             return min(1.0, bm_norm)
 
-        def combine_doc(doc, bm, emb):
+        def combine_doc(doc, bm, emb, source: str):
             emb_norm = emb / (max_emb + 1e-6)
-            bm_norm = (bm - bm_min) / (bm_max - bm_min + 1e-6) if bm_scores else 0.0
-            if bm_scores and (bm_norm >= 0.8 or bm >= bm75 * 1.2):
-                bm_norm = min(1.0, bm_norm + 0.1)
+            bm_norm = bm / (bm_top + 1e-6) if bm_top > 0 else 0.0
             bm_norm = phrase_boost(doc.get("text", ""), question, bm_norm)
             combined_score = alpha * emb_norm + (1 - alpha) * bm_norm
             doc["score_emb_norm"] = emb_norm
             doc["score_bm25_norm"] = bm_norm
             doc["score_combined"] = combined_score
+            doc["_source"] = source  # track lexical/vector for dedup priority
             return doc
 
-        for doc in lexical_docs:
-            combined_docs.append(combine_doc(doc, doc.get("score_bm25", 0) or 0, doc.get("score", 0) or 0))
+        # Keep top lexical before merge (guaranteed keepers)
+        top_k_lex_keep = 5
+        for doc in lexical_docs[:top_k_lex_keep]:
+            combined_docs.append(combine_doc(doc, doc.get("score_bm25", 0) or 0, doc.get("score", 0) or 0, "lexical"))
+        for doc in lexical_docs[top_k_lex_keep:]:
+            combined_docs.append(combine_doc(doc, doc.get("score_bm25", 0) or 0, doc.get("score", 0) or 0, "lexical"))
         for doc in vector_docs:
-            combined_docs.append(combine_doc(doc, doc.get("score_bm25", 0) or 0, doc.get("score", 0) or 0))
+            combined_docs.append(combine_doc(doc, doc.get("score_bm25", 0) or 0, doc.get("score", 0) or 0, "vector"))
 
         dedup = {}
         for doc in combined_docs:
             key = (doc.get("document_id"), doc.get("chunk_index"))
-            if key not in dedup or doc.get("score_combined", 0) > dedup[key].get("score_combined", 0):
+            if key not in dedup:
                 dedup[key] = doc
+            else:
+                # lexical wins; otherwise higher combined
+                if doc.get("_source") == "lexical" and dedup[key].get("_source") != "lexical":
+                    dedup[key] = doc
+                elif doc.get("score_combined", 0) > dedup[key].get("score_combined", 0):
+                    dedup[key] = doc
         merged = list(dedup.values())
 
-        top_k = 5
+        top_k = 10
         documents = sorted(merged, key=lambda d: d.get("score_combined", 0), reverse=True)[:top_k]
 
         for i, doc in enumerate(documents):
@@ -175,11 +200,11 @@ class GraphNodes:
         for doc, score in zip(documents, relevance_scores):
             doc["score"] = score
 
-        # Soft threshold based on distribution (avoid hard cutoff)
+        # Soft threshold relative to top-1 to avoid clamped percentiles (BM25 not normalized)
         scores = [d.get("score", 0) or 0 for d in documents]
         if scores:
-            p75 = sorted(scores)[int(0.75 * (len(scores) - 1))]
-            soft_thr = max(0.2, min(0.45, p75))
+            top1 = max(scores)
+            soft_thr = top1 * 0.3 if top1 > 0 else 0.1
         else:
             soft_thr = 0.3
 
@@ -422,7 +447,11 @@ class GraphNodes:
 
             catalog_lines = []
             for c in citations:
-                preview = c.get("raw_text", "").replace("\n", " ")[:200]
+                # truncate raw text to feed to LLM
+                raw = c.get("raw_text", "").replace("\n", " ")
+                max_chars = min(int(len(raw) * 1.1), 1200)
+                preview = raw[:max_chars].replace("\n", " ")
+                
                 catalog_lines.append(
                     f"- [cid:{c['citation_id']}] {c.get('filename', '')} | {c.get('file_type', '?')} | "
                     f"{_format_location(c)} | chunk {c.get('chunk_index', '?')} | score {(c.get('relevance_score') or 0):.2f} | {preview}"

@@ -316,7 +316,7 @@ Với mỗi đoạn văn, trả lời YES hoặc NO.
 
 """
         for i, doc in enumerate(documents):
-            prompt += f"\nĐoạn {i+1}:\n{doc[:500]}\n"
+            prompt += f"\nĐoạn {i+1}:\n{doc[:1000]}\n"
 
         prompt += "\nTrả lời dạng: 1:YES, 2:NO, 3:YES, ..."
 

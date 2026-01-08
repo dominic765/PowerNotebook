@@ -45,6 +45,11 @@ class GraphState(TypedDict):
     web_search_needed: bool
     web_results: List[Dict]
 
+    # Quality signals (from grade_documents)
+    coverage_score: float
+    answerable: bool
+    citable: bool
+
     # Output
     answer: str
     sources: List[Dict]  # Backward compatible format

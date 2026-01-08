@@ -306,32 +306,47 @@ Nội dung:
         self,
         question: str,
         documents: List[str]
-    ) -> List[bool]:
-        """Grade if documents are relevant to the question"""
-        prompt = f"""Đánh giá xem các đoạn văn sau có liên quan đến câu hỏi không.
+    ) -> List[float]:
+        """
+        Grade relevance scores in [0,1] for each document (0 = không liên quan, 1 = rất liên quan)
+        """
+        import re
+        
+        prompt = f"""Đánh giá mức độ liên quan của các đoạn văn với câu hỏi, cho điểm từ 0 đến 1.
+0 = không liên quan, 1 = rất liên quan.
+Trả lời theo định dạng: 1:0.82, 2:0.15, 3:0.67 ...
 
 Câu hỏi: {question}
 
-Với mỗi đoạn văn, trả lời YES hoặc NO.
-
+Các đoạn:
 """
         for i, doc in enumerate(documents):
-            prompt += f"\nĐoạn {i+1}:\n{doc[:1000]}\n"
+            max_chars = min(int(len(doc) * 1.1), 2000)  # cắt động theo độ dài chunk, trần 2000
+            prompt += f"\nĐoạn {i+1}:\n{doc[:max_chars]}\n"
 
-        prompt += "\nTrả lời dạng: 1:YES, 2:NO, 3:YES, ..."
+        prompt += "\nHãy trả lời đúng định dạng: 1:0.xx, 2:0.xx, ..."
 
         messages = [
-            {"role": "system", "content": "Bạn đánh giá độ liên quan của tài liệu."},
+            {"role": "system", "content": "Bạn đánh giá độ liên quan của tài liệu và cho điểm từ 0 đến 1."},
             {"role": "user", "content": prompt}
         ]
 
         response = await self.chat(messages, temperature=0.3, max_tokens=200)
+        # Parse scores
+        scores = [0.0] * len(documents)
+        try:
+            matches = re.findall(r"(\d+)\s*[:=]\s*([0-9]*\.?[0-9]+)", response)
+            logger.info(f"Matches: {matches}")
+            for idx_str, val_str in matches:
+                idx = int(idx_str) - 1
+                if 0 <= idx < len(scores):
+                    val = float(val_str)
+                    scores[idx] = max(0.0, min(1.0, val))
+                    logger.info(f"Document {idx+1} relevance score: {scores[idx]:.3f}")
+        except Exception:
+            pass
 
-        results = []
-        for i in range(len(documents)):
-            results.append(f"{i+1}:YES" in response.upper() or f"{i+1}: YES" in response.upper())
-
-        return results
+        return scores
 
     async def rewrite_query(self, original_query: str) -> str:
         """Rewrite a query to be more effective for retrieval"""

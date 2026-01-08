@@ -199,6 +199,9 @@ class GraphNodes:
         # Attach scores to documents
         for doc, score in zip(documents, relevance_scores):
             doc["score"] = score
+            logger.info(
+                f"Rel score={score:.3f}"
+            )
 
         # Soft threshold relative to top-1 to avoid clamped percentiles (BM25 not normalized)
         scores = [d.get("score", 0) or 0 for d in documents]

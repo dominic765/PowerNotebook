@@ -207,7 +207,7 @@ class GraphNodes:
         scores = [d.get("score", 0) or 0 for d in documents]
         if scores:
             top1 = max(scores)
-            soft_thr = top1 * 0.3 if top1 > 0 else 0.1
+            soft_thr = top1 * 0.6 if top1 > 0 else 0.1
         else:
             soft_thr = 0.3
 
@@ -363,7 +363,9 @@ class GraphNodes:
 
         if documents:
             context_parts.append("=== Thông tin từ tài liệu của bạn ===")
-            for doc in documents:
+            # sort document by chunk_index for consistent context order
+            docs_sorted = sorted(documents, key=lambda d: d.get("chunk_index", 0))
+            for doc in docs_sorted:
                 context_parts.append(doc.get("text", ""))
 
                 # Create enhanced citation

@@ -11,16 +11,19 @@ import uuid
 
 from ...models.chat import ChatRequest, ChatResponse, ChatMessage
 from ...models.user import UserResponse
+from ...config import settings
 from ...services.rag.workflow import create_rag_workflow
 from ...services.shared.lexical_service import LexicalBM25Service
 from ...api.deps import (
     get_milvus_service,
     get_embedding_service,
     get_llm_service,
-    get_web_search_service,
     get_mcq_service,
     get_summarizer_service,
-    get_faq_service
+    get_faq_service,
+    get_input_guardrails_service,
+    get_query_router_service,
+    get_simple_response_handler
 )
 from ...database.mongodb_client import get_mongodb, MongoDBClient
 from ..routes.auth import get_current_user
@@ -78,6 +81,64 @@ async def chat(
                 summarizer_service=summarizer_service,
                 faq_service=faq_service
             )
+
+        # === NEW: Input Guardrails + Intelligent Routing ===
+        # (Feature-flagged via settings; default enabled)
+        if getattr(settings, "ENABLE_INPUT_GUARDRAILS", True):
+            guardrails = get_input_guardrails_service()
+            validation = await guardrails.validate_input(request.message)
+            if not validation.get("passed", True):
+                logger.warning(f"Input rejected: {validation.get('reason')}")
+                return ChatResponse(
+                    message=f"⚠️ {validation.get('reason')}",
+                    sources=[],
+                    citations=[],
+                    web_sources=[],
+                    metadata={
+                        "guardrail_rejected": True,
+                        "severity": validation.get("severity", "info")
+                    },
+                    chat_history=request.chat_history or []
+                )
+
+        if getattr(settings, "ENABLE_INTELLIGENT_ROUTING", True):
+            router = get_query_router_service()
+            routing = await router.route_query(
+                query=request.message,
+                chat_history=request.chat_history or []
+            )
+            logger.info(f"Query routed to: {routing.get('route')} (method={routing.get('method')}, conf={routing.get('confidence')})")
+
+            if routing.get("route") and routing.get("route") != "retrieval_needed":
+                handler = get_simple_response_handler()
+                route = routing.get("route")
+                if route == "greeting":
+                    answer = await handler.handle_greeting(request.message)
+                elif route == "chitchat":
+                    answer = await handler.handle_chitchat(request.message, request.chat_history or [])
+                elif route == "meta":
+                    answer = await handler.handle_meta(request.message, notebook_doc.get("name"))
+                elif route == "out_of_scope":
+                    answer = await handler.handle_out_of_scope(request.message)
+                else:
+                    answer = await handler.handle_chitchat(request.message, request.chat_history or [])
+
+                updated_history = (request.chat_history or []).copy()
+                updated_history.append(ChatMessage(role="user", content=request.message))
+                updated_history.append(ChatMessage(role="assistant", content=answer))
+
+                return ChatResponse(
+                    message=answer,
+                    sources=[],
+                    citations=[],
+                    web_sources=[],
+                    metadata={
+                        "route": route,
+                        "routing_method": routing.get("method"),
+                        "routing_confidence": routing.get("confidence"),
+                    },
+                    chat_history=updated_history
+                )
         
         # Create and run RAG workflow (lexical-first)
         lexical_service = LexicalBM25Service(milvus)

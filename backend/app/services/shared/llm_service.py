@@ -218,6 +218,99 @@ Ngữ cảnh:
 
         return await self.chat(messages, temperature=0.7)
 
+    async def generate_answer_without_citations(
+        self,
+        question: str,
+        context: str,
+        chat_history: List[Dict] = None,
+        language: str = "Vietnamese"
+    ) -> str:
+        """
+        Step 1 of 3-step citation flow: Generate natural answer without citations
+        LLM focuses purely on content quality
+        
+        Args:
+            question: User question
+            context: Document context
+            chat_history: Previous conversation messages
+            language: Response language
+            
+        Returns:
+            Natural answer without any [cid:X] markers
+        """
+        system_prompt = f"""Bạn là trợ lý AI thông minh, trả lời câu hỏi dựa trên ngữ cảnh được cung cấp.
+
+QUY TẮC:
+- Trả lời rõ ràng, tự nhiên, dễ hiểu
+- Chỉ dùng thông tin từ ngữ cảnh
+- Nếu không đủ thông tin, nói rõ
+- KHÔNG thêm bất kỳ citation nào (không dùng [cid:x], [1], [2], v.v.)
+
+Ngữ cảnh:
+{context}"""
+
+        messages = [{"role": "system", "content": system_prompt}]
+        
+        if chat_history:
+            for msg in chat_history[-5:]:
+                if hasattr(msg, 'role'):
+                    messages.append({"role": msg.role, "content": msg.content})
+                else:
+                    messages.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
+        
+        messages.append({"role": "user", "content": question})
+        
+        return await self.chat(messages, temperature=0.7, max_tokens=2000)
+
+    async def add_citations_to_answer(
+        self,
+        base_answer: str,
+        citation_catalog: str
+    ) -> str:
+        """
+        Step 2 of 3-step citation flow: Add inline citations [cid:x] to existing answer
+        LLM focuses purely on accurate citation placement
+        
+        Args:
+            base_answer: Answer text without citations
+            citation_catalog: Formatted catalog of available citations
+            
+        Returns:
+            Answer with [cid:X] markers added
+        """
+        system_prompt = f"""Bạn là chuyên gia thêm trích dẫn (citations) vào câu trả lời.
+
+NHIỆM VỤ:
+- Đọc câu trả lời và danh sách citation catalog
+- Thêm [cid:X] ngay sau mỗi câu/thông tin lấy từ nguồn tương ứng
+- KHÔNG thay đổi nội dung câu trả lời
+- KHÔNG thêm hoặc bớt thông tin
+
+QUY TẮC CITATION:
+- Dùng đúng cú pháp: [cid:1], [cid:2], v.v.
+- Chỉ dùng các cid có trong catalog (KHÔNG bịa số)
+- Đặt [cid:X] ngay sau câu/mệnh đề lấy từ nguồn đó
+- Có thể dùng nhiều citation cho một câu: [cid:2][cid:5]
+- Mỗi mệnh đề quan trọng nên có ít nhất 1 citation
+
+CITATION CATALOG (các nguồn được phép):
+{citation_catalog if citation_catalog else '(Không có citation)'}"""
+
+        prompt = f"""Câu trả lời cần thêm citation:
+
+{base_answer}
+
+---
+Hãy trả về câu trả lời đã được thêm [cid:X] ở các vị trí phù hợp.
+KHÔNG thay đổi nội dung, CHỈ thêm [cid:X]."""
+
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": prompt}
+        ]
+        
+        return await self.chat(messages, temperature=0.2, max_tokens=2500)
+
     async def summarize(
         self,
         text: str,

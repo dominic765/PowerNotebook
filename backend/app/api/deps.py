@@ -13,10 +13,16 @@ from app.services.shared.classification_service import ClassificationService, ge
 from app.services.summarizer.summarizer_service import SummarizerService, get_summarizer_service as _get_summarizer_service
 from app.services.mcq_generator.mcq_service import MCQGeneratorService, get_mcq_service as _get_mcq_service
 from app.services.faq_generator.faq_service import FAQGeneratorService, get_faq_service as _get_faq_service
+from app.services.shared.input_guardrails import InputGuardrailsService
+from app.services.shared.query_router import QueryRouter
+from app.services.shared.simple_response_handler import SimpleResponseHandler
 
 
 # Dependency instances (lazy initialization)
 _milvus_service = None
+_input_guardrails_service = None
+_query_router_service = None
+_simple_response_handler = None
 
 
 def get_milvus_service() -> MilvusService:
@@ -60,3 +66,27 @@ def get_mcq_service() -> MCQGeneratorService:
 def get_faq_service() -> FAQGeneratorService:
     """Get FAQ Generator service instance"""
     return _get_faq_service()
+
+
+def get_input_guardrails_service() -> InputGuardrailsService:
+    """Get Input Guardrails service instance"""
+    global _input_guardrails_service
+    if _input_guardrails_service is None:
+        _input_guardrails_service = InputGuardrailsService(llm_service=get_llm_service())
+    return _input_guardrails_service
+
+
+def get_query_router_service() -> QueryRouter:
+    """Get Query Router service instance"""
+    global _query_router_service
+    if _query_router_service is None:
+        _query_router_service = QueryRouter(llm_service=get_llm_service())
+    return _query_router_service
+
+
+def get_simple_response_handler() -> SimpleResponseHandler:
+    """Get Simple Response Handler instance"""
+    global _simple_response_handler
+    if _simple_response_handler is None:
+        _simple_response_handler = SimpleResponseHandler(llm_service=get_llm_service())
+    return _simple_response_handler

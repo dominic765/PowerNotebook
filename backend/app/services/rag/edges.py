@@ -85,10 +85,10 @@ def decide_to_rewrite(state: GraphState) -> Literal["rewrite", "web_search", "ge
     if best_rel < BEST_REL_THRESHOLD:
         if retrieval_count < 2:
             logger.info("Decision: rewrite (evidence relevance low)")
-            return "rewrite"
+        return "rewrite"
         if force_web_search:
             logger.info("Decision: web search (evidence relevance low after rewrite; user enabled)")
-            return "web_search"
+        return "web_search"
         logger.info("Decision: generate (web search disabled by UI despite low relevance)")
         return "generate"
 
@@ -134,7 +134,7 @@ def decide_web_search(state: GraphState) -> Literal["web_search", "generate"]:
             return "web_search"
         if (not answerable) or (not coverage_ok) or (CITABLE_REQUIRED and not citable) or (best_rel < BEST_REL_THRESHOLD):
             logger.info("Decision: web search (quality conditions not met, user enabled)")
-            return "web_search"
+        return "web_search"
         logger.info("Decision: skip web search (quality conditions satisfied, user enabled)")
         return "generate"
 

@@ -342,12 +342,15 @@ class GraphNodes:
 
     async def generate(self, state: GraphState) -> Dict:
         """
-        Generate final answer using LLM with CRAG approach
+        Generate final answer using 3-step citation flow:
+        1. Generate content-only answer (focus on quality)
+        2. Add citations to answer (focus on accuracy)
+        3. Validate citations (quality control)
 
         Input: question, filtered_documents, web_results, chat_history
         Output: answer, sources, web_sources
         """
-        logger.info("--- GENERATE NODE (CRAG) ---")
+        logger.info("--- GENERATE NODE (3-STEP CRAG) ---")
 
         question = state["question"]
         documents = state.get("filtered_documents", [])
@@ -482,23 +485,46 @@ class GraphNodes:
             context = "Không tìm thấy thông tin liên quan trong tài liệu hoặc trên web."
 
         # Log final context for debugging
-        logger.info(f"Check final context feed to LLM: {context}")
+        logger.info(f"Check final context feed to LLM: {context[:500]}...")
 
-        # Generate response with strict inline-citation rules
-        answer = await self.llm.generate_response(
+        # === 3-STEP CITATION FLOW ===
+        
+        # Step 1: Generate content-only answer (no citations)
+        logger.info("[Step 1/3] Generating base answer without citations...")
+        base_answer = await self.llm.generate_answer_without_citations(
             question=question,
             context=context,
-            chat_history=chat_history,
-            citation_catalog=citation_catalog
+            chat_history=chat_history
         )
-
-        # Keep only citations actually referenced by the model (if any)
-        used_citation_ids = set(int(match) for match in re.findall(r"\[cid:(\d+)\]", answer))
-        if used_citation_ids:
-            logger.info(f"Answer referenced citations: {sorted(used_citation_ids)}")
-            citations = [c for c in citations if c["citation_id"] in used_citation_ids]
+        logger.info(f"[Step 1/3] Base answer generated: {base_answer[:200]}...")
+        
+        # Step 2: Add citations to answer
+        if citations:
+            logger.info(f"[Step 2/3] Adding citations to answer ({len(citations)} available)...")
+            answer = await self.llm.add_citations_to_answer(
+                base_answer=base_answer,
+                citation_catalog=citation_catalog
+            )
+            logger.info(f"[Step 2/3] Answer with citations: {answer[:200]}...")
         else:
-            logger.warning("No inline citations detected in answer. Returning full citation list for UI.")
+            logger.info("[Step 2/3] Skipped (no citations available)")
+            answer = base_answer
+        
+        # Step 3: Validate citations
+        from app.services.shared.citation_policy import validate_citations
+        
+        logger.info("[Step 3/3] Validating citations...")
+        allowed_ids = [c["citation_id"] for c in citations]
+        validation = validate_citations(answer, allowed_ids)
+        
+        if validation["has_unknown"]:
+            logger.warning(f"[Step 3/3] Answer used UNKNOWN citation ids: {validation['unknown_ids']}")
+        
+        if validation["used_ids"]:
+            logger.info(f"[Step 3/3] Valid citations used: {validation['used_ids']}")
+            citations = [c for c in citations if c["citation_id"] in set(validation["used_ids"])]
+        else:
+            logger.warning("[Step 3/3] No valid inline citations detected in answer.")
 
         # Backward compatible sources aligned with (possibly filtered) citations
         sources = [{

@@ -79,6 +79,16 @@ class Settings(BaseSettings):
     
     # Summary Settings
     SUMMARY_MAX_LENGTH: int = 500
+
+    # Input Guardrails
+    ENABLE_INPUT_GUARDRAILS: bool = True
+    ENABLE_INPUT_SAFETY: bool = True
+    MAX_INPUT_LENGTH: int = 2000
+    MIN_INPUT_LENGTH: int = 2
+
+    # Query Routing
+    ENABLE_INTELLIGENT_ROUTING: bool = True
+    ROUTING_LLM_TEMPERATURE: float = 0.2
     
     # MongoDB Settings
     MONGODB_URI: str = "mongodb://localhost:27017"

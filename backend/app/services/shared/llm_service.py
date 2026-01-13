@@ -188,6 +188,7 @@ QUY TẮC BẮT BUỘC:
 - Chỉ dùng các citation trong danh sách cho phép, với cú pháp [cid:ID] (ví dụ [cid:2]).
 - Không được bịa hoặc đổi số ID. Không dùng các dạng [1], [2] tự nghĩ.
 - Nếu thiếu thông tin để trích dẫn, hãy nói rõ và KHÔNG bịa cite.
+- Khi tham chiếu nội dung, tuân thủ thứ tự và nhãn trong phần ngữ cảnh: mỗi đoạn có nhãn [chunk X | doc Y | file Z]. Giữ mạch logic theo thứ tự xuất hiện.
 
 Cách chèn trích dẫn:
 - Đặt [cid:X] ngay sau câu hoặc thông tin lấy từ nguồn đó.
@@ -200,7 +201,6 @@ Ngữ cảnh:
 {context}"""
 
         messages = [{"role": "system", "content": system_prompt}]
-
         if chat_history:
             for msg in chat_history[-5:]:
                 # Handle both dict and ChatMessage objects
@@ -214,7 +214,6 @@ Ngữ cảnh:
                         "role": msg.get("role", "user"),
                         "content": msg.get("content", "")
                     })
-
         messages.append({"role": "user", "content": question})
 
         return await self.chat(messages, temperature=0.7)

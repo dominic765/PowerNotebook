@@ -80,11 +80,11 @@ class GraphNodes:
         # Dynamic alpha based on BM25 confidence
         bm_conf = bm_top / (bm_top + 1e-6) if bm_top > 0 else 0.0
         if bm_conf >= 0.8:
-            alpha = 0.4  # favor lexical when strong BM25
+            alpha = 0.3  # favor lexical when strong BM25
         elif bm_conf >= 0.5:
             alpha = 0.5
         else:
-            alpha = 0.6  # favor embedding when BM25 weak
+            alpha = 0.7  # favor embedding when BM25 weak
 
         combined_docs = []
         q_tokens = (question or "").split()
@@ -114,7 +114,7 @@ class GraphNodes:
             return doc
 
         # Keep top lexical before merge (guaranteed keepers)
-        top_k_lex_keep = 5
+        top_k_lex_keep = 10
         for doc in lexical_docs[:top_k_lex_keep]:
             combined_docs.append(combine_doc(doc, doc.get("score_bm25", 0) or 0, doc.get("score", 0) or 0, "lexical"))
         for doc in lexical_docs[top_k_lex_keep:]:
@@ -135,7 +135,7 @@ class GraphNodes:
                     dedup[key] = doc
         merged = list(dedup.values())
 
-        top_k = 10
+        top_k = 20
         documents = sorted(merged, key=lambda d: d.get("score_combined", 0), reverse=True)[:top_k]
 
         for i, doc in enumerate(documents):
@@ -187,6 +187,8 @@ class GraphNodes:
 
         # Use LLM to grade relevance
         try:
+            # sort document by chunk_index for consistent grading order
+            documents = sorted(documents, key=lambda d: d.get("chunk_index", 0))
             doc_texts = [d.get("text", "") for d in documents]
             relevance_scores = await self.llm.grade_documents(question, doc_texts)
         except Exception as e:
@@ -366,6 +368,9 @@ class GraphNodes:
             # sort document by chunk_index for consistent context order
             docs_sorted = sorted(documents, key=lambda d: d.get("chunk_index", 0))
             for doc in docs_sorted:
+                idx = doc.get("chunk_index", 0)
+                doc_id = doc.get("document_id", "")
+                context_parts.append(f"[chunk {idx} | doc {doc_id} | file {doc.get('filename','')}]")
                 context_parts.append(doc.get("text", ""))
 
                 # Create enhanced citation
@@ -476,7 +481,7 @@ class GraphNodes:
             # No sources at all
             context = "Không tìm thấy thông tin liên quan trong tài liệu hoặc trên web."
 
-        # Log first citation for debugging
+        # Log final context for debugging
         logger.info(f"Check final context feed to LLM: {context}")
 
         # Generate response with strict inline-citation rules

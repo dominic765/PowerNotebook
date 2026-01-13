@@ -215,9 +215,9 @@ class GraphNodes:
 
         filtered = [d for d in documents if (d.get("score", 0) or 0) >= soft_thr]
 
-        # If empty after soft filter, fallback to top-2 by score
-        if not filtered:
-            filtered = sorted(documents, key=lambda d: d.get("score", 0) or 0, reverse=True)[:2]
+        # # If empty after soft filter, fallback to top-2 by score
+        # if not filtered:
+        #     filtered = sorted(documents, key=lambda d: d.get("score", 0) or 0, reverse=True)[:2]
 
         # Quality signals
         if filtered:

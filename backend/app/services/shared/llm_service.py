@@ -168,56 +168,6 @@ class LLMService:
 
         return response.text
 
-    async def generate_response(
-        self,
-        question: str,
-        context: str,
-        chat_history: List[Dict] = None,
-        language: str = "Vietnamese",
-        citation_catalog: str = ""
-    ) -> str:
-        """
-        Generate a RAG response with context and STRICT inline citations.
-        The model must ONLY cite from citation_catalog using [cid:ID] markers.
-        """
-        # Strict system prompt to enforce 1-claim-1-cite and force using provided citation IDs
-        system_prompt = f"""Bạn là trợ lý AI trích dẫn nghiêm ngặt, trả lời dựa trên NGUỒN ĐƯỢC CUNG CẤP.
-
-QUY TẮC BẮT BUỘC:
-- Mỗi mệnh đề quan trọng phải có ít nhất 1 trích dẫn.
-- Chỉ dùng các citation trong danh sách cho phép, với cú pháp [cid:ID] (ví dụ [cid:2]).
-- Không được bịa hoặc đổi số ID. Không dùng các dạng [1], [2] tự nghĩ.
-- Nếu thiếu thông tin để trích dẫn, hãy nói rõ và KHÔNG bịa cite.
-- Khi tham chiếu nội dung, tuân thủ thứ tự và nhãn trong phần ngữ cảnh: mỗi đoạn có nhãn [chunk X | doc Y | file Z]. Giữ mạch logic theo thứ tự xuất hiện.
-
-Cách chèn trích dẫn:
-- Đặt [cid:X] ngay sau câu hoặc thông tin lấy từ nguồn đó.
-- Có thể dùng nhiều cite cho một câu: [cid:2][cid:5].
-
-Danh sách citation được phép (cid = citation_id):
-{citation_catalog if citation_catalog else '(Không có citation nào được phép)'}
-
-Ngữ cảnh:
-{context}"""
-
-        messages = [{"role": "system", "content": system_prompt}]
-        if chat_history:
-            for msg in chat_history[-5:]:
-                # Handle both dict and ChatMessage objects
-                if hasattr(msg, 'role'):
-                    messages.append({
-                        "role": msg.role,
-                        "content": msg.content
-                    })
-                else:
-                    messages.append({
-                        "role": msg.get("role", "user"),
-                        "content": msg.get("content", "")
-                    })
-        messages.append({"role": "user", "content": question})
-
-        return await self.chat(messages, temperature=0.7)
-
     async def generate_answer_without_citations(
         self,
         question: str,

@@ -6,7 +6,6 @@ Contains services used across multiple modules
 from app.services.shared.llm_service import LLMService, get_llm_service
 from app.services.shared.embedding_service import EmbeddingService, get_embedding_service
 from app.services.shared.auth_service import AuthService, get_auth_service
-from app.services.shared.search_service import SearchService, get_search_service
 from app.services.shared.classification_service import (
     ClassificationService,
     get_classification_service
@@ -23,8 +22,6 @@ __all__ = [
     "get_embedding_service",
     "AuthService",
     "get_auth_service",
-    "SearchService",
-    "get_search_service",
     "ClassificationService",
     "get_classification_service",
     "WebSearchService",

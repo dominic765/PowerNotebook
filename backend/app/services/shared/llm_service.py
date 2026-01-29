@@ -173,7 +173,7 @@ class LLMService:
         question: str,
         context: str,
         chat_history: List[Dict] = None,
-        language: str = "Vietnamese"
+        language: str = "English"
     ) -> str:
         """
         Step 1 of 3-step citation flow: Generate natural answer without citations
@@ -188,29 +188,37 @@ class LLMService:
         Returns:
             Natural answer without any [cid:X] markers
         """
-        system_prompt = f"""Bạn là trợ lý AI thông minh, trả lời câu hỏi dựa trên ngữ cảnh được cung cấp.
+        system_prompt = f"""You are an intelligent AI assistant. Answer the question based on the provided context.
 
-QUY TẮC:
-- Trả lời rõ ràng, tự nhiên, dễ hiểu
-- Chỉ dùng thông tin từ ngữ cảnh
-- Nếu không đủ thông tin, nói rõ
-- KHÔNG thêm bất kỳ citation nào (không dùng [cid:x], [1], [2], v.v.)
+RULES:
+- Answer clearly, naturally, and concisely
+- Use only information from the context
+- If there is not enough information, response: Insufficient information.
+- DO NOT add any citations (no [cid:x], [1], [2], etc.)
+- Respond in {language}
+- Do NOT include phrases such as "according to", "based on", "the documents say", or explanations.
+- Any deviation is considered incorrect.
+- Example:
+   Question: What is the capital of France? Answer: Paris
+   Question: Who is the author of the book written by the creator of Sherlock Holmes?. Answer: Insufficient information.
+   Question: Is Berlin the capital of the country that uses the Japanese yen? Answer: No.
+   Question: Is Cristiana Ronaldo from Portugal? Answer: Yes.
 
-Ngữ cảnh:
+Context:
 {context}"""
 
         messages = [{"role": "system", "content": system_prompt}]
-        
+
         if chat_history:
             for msg in chat_history[-5:]:
                 if hasattr(msg, 'role'):
                     messages.append({"role": msg.role, "content": msg.content})
                 else:
                     messages.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
-        
+
         messages.append({"role": "user", "content": question})
-        
-        return await self.chat(messages, temperature=0.7, max_tokens=2000)
+
+        return await self.chat(messages, temperature=0.7, max_tokens=10)
 
     async def add_citations_to_answer(
         self,
@@ -228,38 +236,38 @@ Ngữ cảnh:
         Returns:
             Answer with [cid:X] markers added
         """
-        system_prompt = f"""Bạn là chuyên gia thêm trích dẫn (citations) vào câu trả lời.
+        system_prompt = f"""You are an expert at adding citations to an answer.
 
-NHIỆM VỤ:
-- Đọc câu trả lời và danh sách citation catalog
-- Thêm [cid:X] ngay sau mỗi câu/thông tin lấy từ nguồn tương ứng
-- KHÔNG thay đổi nội dung câu trả lời
-- KHÔNG thêm hoặc bớt thông tin
+TASK:
+- Read the answer and the citation catalog
+- Add [cid:X] immediately after each sentence/claim supported by the corresponding source
+- DO NOT change the answer content
+- DO NOT add or remove information
 
-QUY TẮC CITATION:
-- Dùng đúng cú pháp: [cid:1], [cid:2], v.v.
-- Chỉ dùng các cid có trong catalog (KHÔNG bịa số)
-- Đặt [cid:X] ngay sau câu/mệnh đề lấy từ nguồn đó
-- Có thể dùng nhiều citation cho một câu: [cid:2][cid:5]
-- Mỗi mệnh đề quan trọng nên có ít nhất 1 citation
+CITATION RULES:
+- Use the exact format: [cid:1], [cid:2], etc.
+- Only use cids that exist in the catalog (do NOT invent ids)
+- Place [cid:X] right after the clause/sentence that uses that source
+- You may use multiple citations for one sentence: [cid:2][cid:5]
+- Each important clause should have at least one citation
 
-CITATION CATALOG (các nguồn được phép):
-{citation_catalog if citation_catalog else '(Không có citation)'}"""
+CITATION CATALOG (allowed sources):
+{citation_catalog if citation_catalog else '(No citations available)'}"""
 
-        prompt = f"""Câu trả lời cần thêm citation:
+        prompt = f"""Answer that needs citations:
 
 {base_answer}
 
 ---
-Hãy trả về câu trả lời đã được thêm [cid:X] ở các vị trí phù hợp.
-KHÔNG thay đổi nội dung, CHỈ thêm [cid:X]."""
+Return the answer with [cid:X] inserted in the appropriate places.
+DO NOT change the content, ONLY add [cid:X]."""
 
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt}
         ]
         
-        return await self.chat(messages, temperature=0.2, max_tokens=2500)
+        return await self.chat(messages, temperature=0.2, max_tokens=30)
 
     async def summarize(
         self,
@@ -269,22 +277,22 @@ KHÔNG thay đổi nội dung, CHỈ thêm [cid:X]."""
     ) -> str:
         """Summarize text content"""
         style_prompts = {
-            "brief": "Tóm tắt ngắn gọn trong 2-3 câu.",
-            "detailed": "Tóm tắt chi tiết, bao gồm các điểm chính.",
-            "bullet_points": "Tóm tắt dạng danh sách các điểm chính."
+            "brief": "Summarize concisely in 2-3 sentences.",
+            "detailed": "Provide a detailed summary including the main points.",
+            "bullet_points": "Summarize as a list of key bullet points."
         }
 
         style_instruction = style_prompts.get(style, style_prompts["detailed"])
 
-        prompt = f"""Hãy tóm tắt nội dung sau đây bằng tiếng Việt.
+        prompt = f"""Summarize the following content in English.
 
 {style_instruction}
 
-Nội dung:
+Content:
 {text[:15000]}"""
 
         messages = [
-            {"role": "system", "content": "Bạn là chuyên gia tóm tắt tài liệu."},
+            {"role": "system", "content": "You are an expert at summarizing documents."},
             {"role": "user", "content": prompt}
         ]
 
@@ -298,36 +306,36 @@ Nội dung:
     ) -> List[Dict]:
         """Generate quiz questions from text"""
         difficulty_prompts = {
-            "easy": "câu hỏi đơn giản, dễ trả lời",
-            "medium": "câu hỏi trung bình, cần hiểu nội dung",
-            "hard": "câu hỏi khó, cần phân tích sâu"
+            "easy": "simple questions that are easy to answer",
+            "medium": "medium difficulty questions that require understanding the content",
+            "hard": "challenging questions that require deeper analysis"
         }
 
         diff_instruction = difficulty_prompts.get(difficulty, difficulty_prompts["medium"])
 
-        prompt = f"""Dựa trên nội dung sau, tạo {num_questions} câu hỏi trắc nghiệm ({diff_instruction}).
+        prompt = f"""Based on the following content, create {num_questions} multiple-choice questions ({diff_instruction}).
 
-Mỗi câu hỏi cần có:
-- question: Nội dung câu hỏi
-- options: 4 lựa chọn A, B, C, D
-- correct_answer: Đáp án đúng (A, B, C, hoặc D)
-- explanation: Giải thích tại sao đáp án đúng
+Each question must include:
+- question: The question text
+- options: 4 options A, B, C, D
+- correct_answer: The correct option (A, B, C, or D)
+- explanation: Why that option is correct
 
-Trả về dạng JSON array:
+Return a JSON array in this format:
 [
   {{
-    "question": "Câu hỏi?",
+    "question": "Question?",
     "options": ["A. X", "B. Y", "C. Z", "D. W"],
     "correct_answer": "A",
-    "explanation": "Giải thích..."
+    "explanation": "Explanation..."
   }}
 ]
 
-Nội dung:
+Content:
 {text[:10000]}"""
 
         messages = [
-            {"role": "system", "content": "Bạn là chuyên gia tạo câu hỏi trắc nghiệm. Chỉ trả về JSON hợp lệ."},
+            {"role": "system", "content": "You are an expert at creating multiple-choice questions. Return valid JSON only."},
             {"role": "user", "content": prompt}
         ]
 
@@ -354,22 +362,22 @@ Nội dung:
         """
         import re
         
-        prompt = f"""Đánh giá mức độ liên quan của các đoạn văn với câu hỏi, cho điểm từ 0 đến 1.
-0 = không liên quan, 1 = rất liên quan.
-Trả lời theo định dạng: 1:0.82, 2:0.15, 3:0.67 ...
+        prompt = f"""Score the relevance of each passage to the question from 0 to 1.
+0 = not relevant, 1 = highly relevant.
+Respond in the format: 1:0.82, 2:0.15, 3:0.67 ...
 
-Câu hỏi: {question}
+Question: {question}
 
-Các đoạn:
+Passages:
 """
         for i, doc in enumerate(documents):
             max_chars = min(int(len(doc) * 1.1), 2000)  # cắt động theo độ dài chunk, trần 2000
             prompt += f"\nĐoạn {i+1}:\n{doc[:max_chars]}\n"
 
-        prompt += "\nHãy trả lời đúng định dạng: 1:0.xx, 2:0.xx, ..."
+        prompt += "\nPlease answer in the exact format: 1:0.xx, 2:0.xx, ..."
 
         messages = [
-            {"role": "system", "content": "Bạn đánh giá độ liên quan của tài liệu và cho điểm từ 0 đến 1."},
+            {"role": "system", "content": "You rate document relevance on a 0 to 1 scale."},
             {"role": "user", "content": prompt}
         ]
 
@@ -392,15 +400,15 @@ Các đoạn:
 
     async def rewrite_query(self, original_query: str) -> str:
         """Rewrite a query to be more effective for retrieval"""
-        prompt = f"""Viết lại câu hỏi sau thành một câu tìm kiếm ngắn gọn (tối đa 100 từ).
-Chỉ trả về câu hỏi viết lại, không giải thích.
+        prompt = f"""Rewrite the following question into a concise search query (max 100 words).
+Return only the rewritten query, with no explanation.
 
-Câu hỏi gốc: {original_query}
+Original question: {original_query}
 
-Câu hỏi viết lại:"""
+Rewritten query:"""
 
         messages = [
-            {"role": "system", "content": "Bạn là chuyên gia tối ưu câu hỏi tìm kiếm. Chỉ trả về câu hỏi viết lại ngắn gọn."},
+            {"role": "system", "content": "You are an expert at optimizing search queries. Return only the concise rewritten query."},
             {"role": "user", "content": prompt}
         ]
 
@@ -412,55 +420,55 @@ Câu hỏi viết lại:"""
 
     async def generate_quiz(self, content: str, num_questions: int = 5) -> str:
         """Generate quiz questions as formatted text for chat display"""
-        prompt = f"""Dựa trên nội dung tài liệu sau, hãy tạo {num_questions} câu hỏi trắc nghiệm.
+        prompt = f"""Based on the following document, create {num_questions} multiple-choice questions.
 
-Format mỗi câu hỏi như sau:
-**Câu 1:** [Nội dung câu hỏi]
-A. [Đáp án A]
-B. [Đáp án B]
-C. [Đáp án C]
-D. [Đáp án D]
+Format each question as:
+**Question 1:** [Question text]
+A. [Option A]
+B. [Option B]
+C. [Option C]
+D. [Option D]
 
-✅ **Đáp án:** [Đáp án đúng]
-📖 **Giải thích:** [Giải thích ngắn gọn]
+✅ **Answer:** [Correct option]
+📖 **Explanation:** [Short explanation]
 
 ---
 
-Nội dung tài liệu:
+Document content:
 {content[:8000]}
 
-Hãy tạo {num_questions} câu hỏi đa dạng, bao quát nội dung chính của tài liệu."""
+Create {num_questions} diverse questions that cover the main content of the document."""
 
         messages = [
-            {"role": "system", "content": "Bạn là chuyên gia tạo câu hỏi trắc nghiệm giáo dục. Tạo câu hỏi rõ ràng, chính xác và có giá trị học tập."},
+            {"role": "system", "content": "You are an expert at educational multiple-choice questions. Create clear, accurate, and valuable questions."},
             {"role": "user", "content": prompt}
         ]
 
         response = await self.chat(messages, temperature=0.7, max_tokens=3000)
-        return f"🎯 **Quiz - {num_questions} câu hỏi**\n\n{response}"
+        return f"🎯 **Quiz - {num_questions} questions**\n\n{response}"
 
     async def generate_faq(self, content: str, num_questions: int = 5) -> str:
         """Generate FAQ from content"""
-        prompt = f"""Dựa trên nội dung tài liệu sau, hãy tạo {num_questions} câu hỏi thường gặp (FAQ) và câu trả lời.
+        prompt = f"""Based on the following document, create {num_questions} frequently asked questions (FAQ) and answers.
 
 Format:
-**Q: [Câu hỏi]**
-**A:** [Câu trả lời chi tiết]
+**Q: [Question]**
+**A:** [Detailed answer]
 
 ---
 
-Nội dung tài liệu:
+Document content:
 {content[:8000]}
 
-Hãy tạo {num_questions} câu hỏi FAQ quan trọng nhất mà người đọc thường thắc mắc."""
+Create the {num_questions} most important FAQs that readers commonly ask."""
 
         messages = [
-            {"role": "system", "content": "Bạn là chuyên gia tạo FAQ. Tạo câu hỏi và trả lời rõ ràng, hữu ích."},
+            {"role": "system", "content": "You are an FAQ expert. Create clear, helpful questions and answers."},
             {"role": "user", "content": prompt}
         ]
 
         response = await self.chat(messages, temperature=0.7, max_tokens=2000)
-        return f"❓ **FAQ - {num_questions} câu hỏi thường gặp**\n\n{response}"
+        return f"❓ **FAQ - {num_questions} questions**\n\n{response}"
 
 
 # Singleton instance
